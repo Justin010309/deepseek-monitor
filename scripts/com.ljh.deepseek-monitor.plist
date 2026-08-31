@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.ljh.deepseek-monitor</string>
+  <key>ProgramArguments</key>
+  <array>
+    <!-- 注意:源码在 ~/Desktop 下,launchd 因 macOS 隐私权限(TCC)无法读取,
+         因此自启运行的是部署副本(scripts/deploy-mac.sh 同步) -->
+    <string>/Users/justin/Library/Application Support/deepseek-monitor/start-float.sh</string>
+  </array>
+  <!-- 登录时自动启动浮窗 -->
+  <key>RunAtLoad</key>
+  <true/>
+  <!-- 异常退出(崩溃)自动重启;手动点 ✕ 正常退出(exit 0)则不会复活 -->
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/tmp/deepseek-monitor-float.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/deepseek-monitor-float.log</string>
+</dict>
+</plist>

@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DeepSeek 实时监控</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    background: transparent;
+    font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    color: #e2e8f0;
+    user-select: none;
+  }
+
+  /* ---------- 浮窗主体 ---------- */
+  #panel {
+    position: fixed;
+    top: 90px;
+    right: 24px;
+    width: 360px;
+    background: linear-gradient(165deg, rgba(13, 30, 38, 0.97), rgba(17, 40, 52, 0.97));
+    border: 1px solid rgba(125, 211, 252, 0.22);
+    border-radius: 18px;
+    box-shadow: none; /* 阴影已按要求移除(避免被屏幕/窗口边缘裁剪的残缺感) */
+    /* 注意:不要加 backdrop-filter blur——透明置顶窗口上的背景模糊会让 macOS
+       WindowServer 持续重绘整个屏幕,导致 CPU/温度明显升高 */
+    overflow: hidden;
+    font-size: 13px;
+    z-index: 999999;
+  }
+
+  /* ---------- 拖拽头 ---------- */
+  #header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 13px 16px;
+    background: linear-gradient(90deg, rgba(14, 116, 144, 0.32), rgba(14, 116, 144, 0.12));
+    border-bottom: 1px solid rgba(125, 211, 252, 0.16);
+    cursor: move;
+  }
+  #header .title { flex: 1; font-size: 13.5px; font-weight: 600; letter-spacing: 1px; color: #7dd3fc; }
+
+  #dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: #f59e0b; box-shadow: 0 0 8px currentColor;
+    flex: none;
+  }
+  #dot.live { background: #22c55e; color: #22c55e; }
+  #dot.err  { background: #ef4444; color: #ef4444; }
+  #dot.wait { background: #f59e0b; color: #f59e0b; }
+
+  .hbtn {
+    border: none; background: rgba(255, 255, 255, 0.08);
+    color: #cbd5e1; width: 24px; height: 24px; border-radius: 7px;
+    cursor: pointer; font-size: 14px; line-height: 1;
+    display: flex; align-items: center; justify-content: center;
+    flex: none;
+    transition: background 0.15s;
+  }
+  .hbtn:hover { background: rgba(255, 255, 255, 0.2); color: #fff; }
+
+  /* ---------- 内容区 ---------- */
+  #body {
+    padding: 14px 16px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* 余额 hero */
+  .balance-hero {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 4px 2px 2px;
+  }
+  .balance-hero .left { display: flex; flex-direction: column; gap: 5px; }
+  .balance-hero .label { font-size: 11.5px; color: #8ba3b8; letter-spacing: 1px; }
+  #balanceTotal {
+    font-size: 30px; font-weight: 800; color: #fbbf24;
+    font-variant-numeric: tabular-nums; line-height: 1.1;
+    letter-spacing: 0.5px;
+  }
+  #balanceBadge {
+    display: inline-block; font-size: 10.5px; padding: 3px 10px; border-radius: 20px;
+    background: rgba(34, 197, 94, 0.15); color: #4ade80;
+    border: 1px solid rgba(34, 197, 94, 0.35);
+    white-space: nowrap;
+  }
+  #balanceBadge.no { background: rgba(239, 68, 68, 0.15); color: #f87171; border-color: rgba(239, 68, 68, 0.35); }
+  #balanceBadge.wait { background: rgba(245, 158, 11, 0.15); color: #fbbf24; border-color: rgba(245, 158, 11, 0.35); }
+  #balanceSub { font-size: 11.5px; color: #7c93a8; }
+
+  /* 卡片 */
+  .card {
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(125, 211, 252, 0.1);
+    border-radius: 12px;
+    padding: 12px 14px 13px;
+  }
+  .card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 10px;
+  }
+  .card-head .t {
+    font-size: 11.5px; color: #8ba3b8; letter-spacing: 1.5px; font-weight: 500;
+  }
+  .card-head .sub { font-size: 11px; color: #64748b; font-variant-numeric: tabular-nums; }
+
+  /* 数字筹码 */
+  .chips { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .chip {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 10px;
+    padding: 8px 11px;
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .chip .l { font-size: 10.5px; color: #7c93a8; letter-spacing: 0.5px; }
+  .chip .v {
+    font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums;
+    color: #e2e8f0; line-height: 1.2;
+  }
+  .chip .v.blue  { color: #7dd3fc; }
+  .chip .v.amber { color: #fbbf24; }
+  .chip .v.purple { color: #c4a7f0; }
+
+  .meta-line {
+    margin-top: 9px;
+    font-size: 11.5px; color: #7c93a8;
+    display: flex; justify-content: space-between;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* token 条形 */
+  .bar {
+    height: 7px; border-radius: 5px;
+    background: rgba(255, 255, 255, 0.07);
+    overflow: hidden; display: flex;
+    margin-top: 9px;
+  }
+  .bar .in { background: linear-gradient(90deg, #38bdf8, #0ea5e9); }
+  .bar .out { background: linear-gradient(90deg, #fbbf24, #f59e0b); }
+  .bar .rs { background: linear-gradient(90deg, #c084fc, #a855f7); }
+
+  /* 底部 */
+  .hint {
+    font-size: 11px; color: #5d7488;
+    margin-top: 2px; text-align: center;
+    border-top: 1px dashed rgba(148, 163, 184, 0.18);
+    padding-top: 10px;
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .hint b { color: #8ba3b8; font-weight: 500; }
+
+  /* ---------- 折叠态:一行余额摘要 ---------- */
+  #panel.collapsed #body { display: none; }
+  #miniSummary { display: none; }
+  #panel.collapsed {
+    width: 260px;
+  }
+  #panel.collapsed #miniSummary {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 9px 16px; font-size: 12px; color: #94a3b8;
+    border-top: 1px solid rgba(125, 211, 252, 0.12);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  #miniSummary b { color: #7dd3fc; font-weight: 600; }
+  #miniSummary #miniBalance { color: #fbbf24; font-size: 13px; }
+
+  /* ---------- Electron 浮窗模式 ---------- */
+  /* 面板填满窗口;窗口由主进程实时贴合面板尺寸(见下方 ResizeObserver) */
+  body.float-mode #panel { top: 0; left: 0; right: auto; width: 360px; border-radius: 12px; }
+  body.float-mode #panel.collapsed { width: 260px; }
+  body.float-mode #header { -webkit-app-region: drag; }
+  body.float-mode .hbtn { -webkit-app-region: no-drag; }
+  body.float-mode { overflow: hidden; }
+</style>
+</head>
+<body>
+<div id="panel">
+  <div id="header">
+    <span id="dot" class="wait"></span>
+    <span class="title">DeepSeek 监控</span>
+    <button class="hbtn" id="minBtn" title="折叠">–</button>
+    <button class="hbtn" id="closeBtn" title="关闭">✕</button>
+  </div>
+
+  <div id="miniSummary">
+    <span>余额 <b id="miniBalance">--</b></span>
+    <span>今日 <b id="miniToday">--</b></span>
+  </div>
+
+  <div id="body">
+    <!-- 余额 -->
+    <div class="balance-hero">
+      <div class="left">
+        <span class="label">账户余额</span>
+        <span id="balanceTotal">--</span>
+        <span id="balanceSub">--</span>
+      </div>
+      <div id="balanceBadge" class="wait">查询中…</div>
+    </div>
+
+    <!-- 本次任务 -->
+    <div class="card">
+      <div class="card-head">
+        <span class="t">本次任务</span>
+        <span class="sub" id="turnTime">--</span>
+      </div>
+      <div class="chips">
+        <div class="chip"><span class="l">输入 tokens</span><span class="v blue" id="turnIn">--</span></div>
+        <div class="chip"><span class="l">输出 tokens</span><span class="v amber" id="turnOut">--</span></div>
+      </div>
+      <div class="bar" id="turnBar"><div class="in" id="turnBarIn"></div><div class="rs" id="turnBarRs"></div><div class="out" id="turnBarOut"></div></div>
+      <div class="meta-line">
+        <span>思考 <b id="turnReasoning">--</b></span>
+        <span>缓存命中 <b id="turnCache">--</b></span>
+      </div>
+    </div>
+
+    <!-- 今日累计 -->
+    <div class="card">
+      <div class="card-head">
+        <span class="t">今日累计</span>
+        <span class="sub">估算费用 <b id="todayCost" style="color:#fbbf24">--</b></span>
+      </div>
+      <div class="chips">
+        <div class="chip"><span class="l">输入 tokens</span><span class="v blue" id="todayIn">--</span></div>
+        <div class="chip"><span class="l">输出 tokens</span><span class="v amber" id="todayOut">--</span></div>
+      </div>
+      <div class="meta-line">
+        <span>消息 <b id="todayMessages">--</b> 条</span>
+        <span>速率 <b id="todayRate">--</b></span>
+      </div>
+    </div>
+
+    <!-- 会话总计 -->
+    <div class="card">
+      <div class="card-head">
+        <span class="t">会话总计</span>
+        <span class="sub">估算费用 <b id="sessionCost" style="color:#fbbf24">--</b></span>
+      </div>
+      <div class="chips">
+        <div class="chip"><span class="l">输入 tokens</span><span class="v blue" id="sessionIn">--</span></div>
+        <div class="chip"><span class="l">输出 tokens</span><span class="v amber" id="sessionOut">--</span></div>
+      </div>
+      <div class="bar" id="sessionBar"><div class="in" id="sessionBarIn"></div><div class="rs" id="sessionBarRs"></div><div class="out" id="sessionBarOut"></div></div>
+      <div class="meta-line">
+        <span>思考 <b id="sessionReasoning">--</b></span>
+        <span>缓存命中 <b id="sessionCache">--</b></span>
+      </div>
+    </div>
+
+    <div class="hint" id="foot">等待任务…</div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const panel = $('panel');
+  const isFloat = new URLSearchParams(location.search).has('float');
+  if (isFloat) document.body.classList.add('float-mode');
+
+  // ---------- 浮窗自动贴合 ----------
+  // 面板尺寸一变化(首帧、SSE 数据填充、折叠/展开)就把真实尺寸上报给主进程,
+  // 主进程据此重设窗口大小,保证透明窗口不残留空白区域、不拦截点击。
+  if (isFloat && window.desktop && typeof window.desktop.resize === 'function') {
+    const ro = new ResizeObserver(() => {
+      const r = panel.getBoundingClientRect();
+      window.desktop.resize(Math.ceil(r.width), Math.ceil(r.height));
+    });
+    ro.observe(panel);
+  }
+
+  // ---------- 工具 ----------
+  function fmt(n) {
+    n = n || 0;
+    if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+    if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
+    return String(n);
+  }
+  function fmtTime(t) {
+    if (!t) return '--';
+    return new Date(t).toLocaleTimeString('zh-CN', { hour12: false });
+  }
+  function pct(parts) {
+    const total = parts.reduce((a, b) => a + b, 0);
+    return total > 0 ? parts.map((p) => (p / total) * 100 + '%').join(' ') : '0% 0% 0%';
+  }
+  function setBar(barIn, barRs, barOut, i, r, o) {
+    const [a, b, c] = pct([i, r, o]).split(' ');
+    barIn.style.width = a; barRs.style.width = b; barOut.style.width = c;
+  }
+
+  // ---------- 拖拽(浏览器模式) ----------
+  // 边缘留白 M:不小于圆角半径,保证面板拖到屏幕边缘时圆角仍完整可见,
+  // 不会被视口边缘裁成直角(左右不对称)。
+  const M = 24;
+  function clampPos(x, y) {
+    return {
+      x: Math.min(Math.max(x, M), Math.max(M, innerWidth - panel.offsetWidth - M)),
+      y: Math.min(Math.max(y, M), Math.max(M, innerHeight - panel.offsetHeight - M)),
+    };
+  }
+  function applyPos(x, y) {
+    const p = clampPos(x, y);
+    panel.style.left = p.x + 'px';
+    panel.style.top = p.y + 'px';
+    panel.style.right = 'auto';
+  }
+
+  let dragging = null;
+  const header = $('header');
+  header.addEventListener('mousedown', (e) => {
+    if (isFloat) return; // Electron 模式由窗口系统拖动
+    if (e.target.closest('.hbtn')) return;
+    dragging = { dx: e.clientX - panel.offsetLeft, dy: e.clientY - panel.offsetTop };
+  });
+  document.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    applyPos(e.clientX - dragging.dx, e.clientY - dragging.dy);
+  });
+  document.addEventListener('mouseup', () => { dragging = null; });
+
+  // 窗口尺寸变化时,把面板重新拉回可视区域(防止换屏/缩放后遗留屏幕外)
+  addEventListener('resize', () => {
+    if (panel.style.right === 'auto') applyPos(panel.offsetLeft, panel.offsetTop);
+  });
+
+  // 记住位置(恢复时同样做边界收敛,防止旧位置/换屏后遗留屏幕外)
+  try {
+    const saved = JSON.parse(localStorage.getItem('dsm-pos'));
+    if (saved) applyPos(saved.x, saved.y);
+    if (localStorage.getItem('dsm-collapsed') === '1') panel.classList.add('collapsed');
+  } catch {}
+
+  // ---------- 折叠 / 关闭 ----------
+  $('minBtn').addEventListener('click', () => {
+    panel.classList.toggle('collapsed');
+    localStorage.setItem('dsm-collapsed', panel.classList.contains('collapsed') ? '1' : '0');
+  });
+  $('closeBtn').addEventListener('click', () => {
+    if (isFloat && window.close) window.close();
+    else panel.style.display = 'none';
+  });
+
+  // ---------- 渲染 ----------
+  function render(s) {
+    const dot = $('dot');
+    // 余额
+    const b = s.balance || {};
+    if (b.error) {
+      $('balanceTotal').textContent = '--';
+      $('balanceSub').textContent = b.error.slice(0, 40);
+      const badge = $('balanceBadge');
+      badge.textContent = '查询失败';
+      badge.className = 'no';
+      dot.className = 'err';
+    } else if (b.infos && b.infos.length) {
+      const info = b.infos[0];
+      $('balanceTotal').textContent = (info.currency === 'CNY' ? '¥ ' : info.currency + ' ') + info.total_balance;
+      $('balanceSub').textContent = '赠送 ' + info.granted_balance + ' · 充值 ' + info.topped_up_balance + ' · ' + fmtTime(b.fetchedAt);
+      const badge = $('balanceBadge');
+      badge.textContent = b.is_available ? '账户可用' : '账户不可用(余额不足)';
+      badge.className = b.is_available ? '' : 'no';
+    } else {
+      $('balanceTotal').textContent = '--';
+      $('balanceSub').textContent = '等待余额数据…';
+      $('balanceBadge').className = 'wait';
+    }
+
+    const act = s.active;
+    dot.className = 'wait';
+    if (act) dot.className = 'live';
+    else if (s.balance && s.balance.error) dot.className = 'err';
+
+    // 本次任务
+    const turn = act ? act.turn : null;
+    if (turn && (turn.input + turn.output) > 0) {
+      $('turnTime').textContent = '始于 ' + fmtTime(turn.startAt);
+      $('turnIn').textContent = fmt(turn.input);
+      $('turnOut').textContent = fmt(turn.output);
+      $('turnReasoning').textContent = fmt(turn.reasoning);
+      $('turnCache').textContent = fmt(turn.cache);
+      setBar($('turnBarIn'), $('turnBarRs'), $('turnBarOut'), turn.input, turn.reasoning, turn.output);
+    } else {
+      $('turnTime').textContent = act ? '暂无进行中任务' : '--';
+      $('turnIn').textContent = $('turnOut').textContent = '--';
+      $('turnReasoning').textContent = $('turnCache').textContent = '--';
+      setBar($('turnBarIn'), $('turnBarRs'), $('turnBarOut'), 0, 0, 0);
+    }
+
+    // 今日
+    const today = s.today;
+    if (today) {
+      $('todayCost').textContent = '¥ ' + today.costCNY.toFixed(2);
+      $('todayIn').textContent = fmt(today.input);
+      $('todayOut').textContent = fmt(today.output);
+      $('todayMessages').textContent = fmt(today.messages);
+      $('todayRate').textContent = s.ratePerMin ? '~' + fmt(s.ratePerMin) + ' tok/min' : '--';
+    }
+
+    // 会话
+    if (act) {
+      const t = act.totals;
+      $('sessionCost').textContent = '¥ ' + act.costCNY.toFixed(2);
+      $('sessionIn').textContent = fmt(t.input);
+      $('sessionOut').textContent = fmt(t.output);
+      $('sessionReasoning').textContent = fmt(t.reasoning);
+      $('sessionCache').textContent = fmt(t.cacheRead);
+      setBar($('sessionBarIn'), $('sessionBarRs'), $('sessionBarOut'), t.input, t.reasoning, t.output);
+      $('foot').innerHTML = '会话 <b>' + act.workspace + '</b> · ' + fmtTime(t.lastActivity) + ' · ' + s.model;
+    } else {
+      $('sessionCost').textContent = '--';
+      $('sessionIn').textContent = $('sessionOut').textContent = '--';
+      $('sessionReasoning').textContent = $('sessionCache').textContent = '--';
+      setBar($('sessionBarIn'), $('sessionBarRs'), $('sessionBarOut'), 0, 0, 0);
+      $('foot').textContent = '等待任务…';
+    }
+
+    // 迷你摘要(折叠态单行):余额带币种符号,与主面板格式一致
+    const bInfo = (b.infos && b.infos[0]) ? b.infos[0] : null;
+    $('miniBalance').textContent = bInfo
+      ? (bInfo.currency === 'CNY' ? '¥ ' : bInfo.currency + ' ') + bInfo.total_balance
+      : '--';
+    $('miniToday').textContent = today ? fmt(today.input + today.output) + ' tok' : '--';
+
+    // 保存位置
+    try {
+      localStorage.setItem('dsm-pos', JSON.stringify({ x: panel.offsetLeft, y: panel.offsetTop }));
+    } catch {}
+  }
+
+  // ---------- SSE 连接 ----------
+  let es = null;
+  function connect() {
+    es = new EventSource('/api/events');
+    es.onmessage = (e) => { try { render(JSON.parse(e.data)); } catch {} };
+    es.onerror = () => {
+      $('dot').className = 'err';
+      $('foot').textContent = '监控服务未连接,重试中…';
+      es.close();
+      setTimeout(connect, 2000);
+    };
+  }
+  connect();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+{
+  // 构建产物与缓存目录全部移出 VSCode 的文件监听/搜索/资源管理器,
+  // 避免打开工作区时全量扫描 1GB+ 的构建目录导致 CPU/温度升高。
+  "files.watcherExclude": {
+    "**/dist/**": true,
+    "**/.build-cache/**": true,
+    "**/.electron-cache/**": true,
+    "**/.build-stage/**": true
+  },
+  "search.exclude": {
+    "**/dist": true,
+    "**/.build-cache": true,
+    "**/.electron-cache": true,
+    "**/.build-stage": true
+  },
+  "files.exclude": {
+    "**/dist": true,
+    "**/.build-cache": true,
+    "**/.electron-cache": true,
+    "**/.build-stage": true
+  }
+}

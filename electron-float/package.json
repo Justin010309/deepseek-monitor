@@ -1,0 +1,14 @@
+{
+  "name": "deepseek-monitor-float",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DeepSeek 实时消耗监控 - 桌面置顶浮窗(可选)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  }
+}
